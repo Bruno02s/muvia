@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Muvia</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1b1714; overflow: hidden; }
+  body { display: flex; align-items: center; justify-content: center; }
+  canvas { max-width: 100vw; max-height: 100vh; width: auto; height: auto; display: block; cursor: pointer; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+"use strict";
+// =====================================================================
+//  MUVIA — 16:9, ~60s, 24fps, papel recortado. A narração é o relógio: cada cena começa ~0.3s depois
+//  do fim da frase anterior (VOICE, gerado por tools/voice.mjs a partir de voice/script.json).
+//  Uma passageira cega pede o ônibus pelo Muvia e embarca. O amarelo do Muvia (MUVIA) só aparece no
+//  que é do Muvia: as telas do app, o sinal do pedido, o servidor, a placa no ônibus e o logo.
+// =====================================================================
+const FORMATS = { '16:9': [1920, 1080] };
+const FORMAT = new URLSearchParams(location.search).get('format') || '16:9';
+const FPS = 24, [W, H] = FORMATS[FORMAT];
+{ const cv = document.getElementById('c'); cv.width = W; cv.height = H; }
+const BPM = 120, GRID0 = 0, BEAT = 60 / BPM, E8 = BEAT / 2, E16 = BEAT / 4;
+const SAFE = { top: 60, bottom: 110, right: 60 };
+const HAND = '"Ink Free", "Segoe Print", "Bradley Hand", "Chalkboard SE", "Comic Sans MS", "Comic Neue", "DejaVu Sans", cursive';
+const CX = W / 2;
+const MUVIA = '#ffd60a';   // a cor do Muvia: só para o que é do Muvia
+
+// ---- a narração: tempos de cada fala (sem VOICE, uma estimativa para desenhar antes das falas)
+const ESTIMA = [['n1', 5.0, 0.6], ['n2', 4.0, 0.6], ['n3', 7.8, 0.6], ['n4', 8.8, 0.6], ['n5', 4.0, 0.5], ['c1200', 1.8, 0.7],
+  ['c500', 2.0, 0.7], ['c200', 2.0, 0.7], ['c100', 2.0, 2.2], ['n6', 5.0, 0.4], ['c40', 5.0, 0.8], ['n7', 2.8, 0.9], ['n8', 3.0, 0]];
+const FALAS = typeof VOICE !== 'undefined' ? VOICE.lines : (() => {
+  let t = 1.4; return ESTIMA.map(([id, d, a]) => { const l = { id, t0: t, t1: t + d, text: id, words: [] }; t += d + a; return l; });
+})();
+const VL = (id) => FALAS.find((l) => l.id === id);
+// quando a n-ésima palavra que começa com `w` é dita na fala id (sem achar: o começo da fala)
+function VW(id, w, n = 1) {
+  const l = VL(id), norm = (s) => s.toLowerCase().normalize('NFD').replace(/[^a-z0-9]/g, '');
+  const ws = (l.words || []).filter((x) => norm(x.w).startsWith(norm(w)));
+  return ws.length >= n ? ws[n - 1].t0 : l.t0;
+}
+const DURATION = typeof VOICE !== 'undefined' ? VOICE.duration : VL('n8').t1 + 2.0;
+const NFRAMES = Math.round(DURATION * FPS);
+const LOOP_T = NFRAMES / FPS;
+const q = (t) => Math.round(t * FPS) / FPS;   // tempos em quadros inteiros
+
+// ---- as cenas: cada uma começa 0.3s depois do fim da frase anterior
+const T = {
+  parada: 0,
+  passa: q(VL('n1').t1 + 0.3),
+  app: q(VL('n2').t1 + 0.3),
+  tecnologia: q(VL('n3').t1 + 0.3),
+  trajeto: q(VL('n4').t1 + 0.3),
+  silencio: q(VL('c100').t1 + 0.3),
+  alerta: q(VL('n6').t0 - 0.5),          // o bip: na pausa antes da frase que o nomeia
+  celular: q(VL('n6').t1 + 0.15),
+  embarque: q(VL('c40').t1 + 0.3),
+  fim: q(VL('n7').t1 + 0.3),
+};
+const ERA_LIST = [
+  [T.parada, T.passa, () => cenaParada()],
+  [T.passa, T.app, () => cenaPassaDireto()],
+  [T.app, T.tecnologia, () => cenaApp()],
+  [T.tecnologia, T.trajeto, () => cenaTecnologia()],
+  [T.trajeto, T.silencio, () => cenaTrajeto()],
+  [T.silencio, T.celular, () => cenaPainel()],
+  [T.celular, T.embarque, () => cenaCelular()],
+  [T.embarque, T.fim, () => cenaEmbarque()],
+  [T.fim, DURATION, () => cenaFim()],
+];
+const SHOTS = [
+  ['parada', 0, T.parada, T.passa, 'a dúvida: qual ônibus está chegando?'],
+  ['passa', 1, T.passa, T.app, 'o ônibus passa direto'],
+  ['app', 2, T.app, T.tecnologia, 'ela faz o pedido no Muvia (telas reais)'],
+  ['tecnologia', 3, T.tecnologia, T.trajeto, 'celular -> servidor Muvia -> placa com GPS no ônibus'],
+  ['trajeto', 4, T.trajeto, T.silencio, 'o ônibus se aproxima; o celular conta a distância'],
+  ['painel', 5, T.silencio, T.celular, 'silêncio; a 40 m a placa apita e o motorista é avisado'],
+  ['celular', 6, T.celular, T.embarque, 'o celular avisa: prepare-se para embarcar'],
+  ['embarque', 7, T.embarque, T.fim, 'ela embarca'],
+  ['fim', 8, T.fim, DURATION, 'a parada vazia; Muvia'],
+];
+const TIMELINE = {
+  width: W, height: H, fps: FPS, bpm: BPM, gridOffset: GRID0, duration: DURATION, frames: NFRAMES, loop: LOOP_T, safe: SAFE, aspect: FORMAT,
+  format: 'mission',
+  shots: SHOTS.map(([key, era, t0, t1, title], i) => ({ id: i + 1, key, era, t0, t1, title })),
+  cuts: ERA_LIST.slice(1).map(([t0]) => t0),
+  morphs: [],
+  cues: { alerta: T.alerta },
+  acts: [
+    { name: '1 A dúvida', role: 'build', t0: T.parada, t1: T.app },
+    { name: '2 O pedido', role: 'journey', t0: T.app, t1: T.silencio },
+    { name: '3 Silêncio', role: 'silence', t0: T.silencio, t1: T.alerta },
+    { name: '4 O alerta', role: 'gift', t0: T.alerta, t1: T.embarque },
+    { name: '5 Embarque', role: 'goodbye', t0: T.embarque, t1: DURATION },
+  ],
+  board: [],
+  narration: FALAS.map((l) => ({ t0: l.t0, t1: l.t1, text: l.text })),
+};
+window.TIMELINE = TIMELINE;

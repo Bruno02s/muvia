@@ -1,0 +1,11 @@
+{
+  "name": "muvia",
+  "title": "Muvia: o ônibus sabe que você está na parada",
+  "format": { "width": 1920, "height": 1080, "fps": 24, "bpm": 120, "duration": 60.0, "frames": 1440 },
+  "formats": ["16:9"],
+  "storyFormat": "F4 mission (goal + helper), voice-led",
+  "style": "cut-paper",
+  "scenes": ["src/pecas.js", "src/cenas.js"],
+  "voice": { "file": "voice/voice.wav", "music": -14 },
+  "review": { "safe": { "top": 60, "bottom": 110, "right": 60 }, "refs": {} }
+}

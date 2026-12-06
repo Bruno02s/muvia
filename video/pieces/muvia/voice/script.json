@@ -1,0 +1,97 @@
+{
+ "lead": 1.4,
+ "tail": 2.0,
+ "lines": [
+  {
+   "id": "n1",
+   "text": "Para quem não enxerga, pegar ônibus começa com uma dúvida: qual deles está chegando?",
+   "file": "n1.wav",
+   "after": 0.6,
+   "voz": "narrador"
+  },
+  {
+   "id": "n2",
+   "text": "E muitas vezes o motorista nem sabe que tem alguém esperando.",
+   "file": "n2.wav",
+   "after": 0.6,
+   "voz": "narrador"
+  },
+  {
+   "id": "n3",
+   "text": "No Muvia, ela escolhe a parada e a linha e faz o pedido. A partir daí, o app acompanha o ônibus.",
+   "file": "n3.wav",
+   "after": 0.6,
+   "voz": "narrador"
+  },
+  {
+   "id": "n4",
+   "text": "O pedido vai para o servidor do Muvia, que conhece as linhas e paradas de Fortaleza e acompanha, pelo GPS, o ônibus daquela linha.",
+   "file": "n4.wav",
+   "after": 0.6,
+   "voz": "narrador"
+  },
+  {
+   "id": "n5",
+   "text": "Enquanto o ônibus se aproxima, o Muvia vai contando a distância.",
+   "file": "n5.wav",
+   "after": 0.5,
+   "voz": "narrador"
+  },
+  {
+   "id": "c1200",
+   "text": "Ônibus a 1,2 quilômetro.",
+   "file": "c1200.wav",
+   "after": 0.7,
+   "voz": "celular"
+  },
+  {
+   "id": "c500",
+   "text": "Ônibus a menos de 500 metros.",
+   "file": "c500.wav",
+   "after": 0.7,
+   "voz": "celular"
+  },
+  {
+   "id": "c200",
+   "text": "Ônibus a menos de 200 metros.",
+   "file": "c200.wav",
+   "after": 0.7,
+   "voz": "celular"
+  },
+  {
+   "id": "c100",
+   "text": "Ônibus a menos de 100 metros.",
+   "file": "c100.wav",
+   "after": 2.2,
+   "voz": "celular"
+  },
+  {
+   "id": "n6",
+   "text": "A quarenta metros, o motorista é avisado, e ela também: é hora de embarcar.",
+   "file": "n6.wav",
+   "after": 0.4,
+   "voz": "narrador"
+  },
+  {
+   "id": "c40",
+   "text": "Prepare-se para embarcar. Ônibus a menos de 40 metros. Motorista avisado.",
+   "file": "c40.wav",
+   "after": 0.8,
+   "voz": "celular"
+  },
+  {
+   "id": "n7",
+   "text": "Ele para, e ela embarca com segurança.",
+   "file": "n7.wav",
+   "after": 0.9,
+   "voz": "narrador"
+  },
+  {
+   "id": "n8",
+   "text": "Muvia. Ninguém fica para trás na parada.",
+   "file": "n8.wav",
+   "after": 0.0,
+   "voz": "narrador"
+  }
+ ]
+}

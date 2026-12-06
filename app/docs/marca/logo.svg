@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 36 512 176" width="1536" height="528">
+  <!-- "muvia" desenhado a traço (não usa fonte). O ponto do i é a parada no mapa. -->
+  <g fill="none" stroke="#000000" stroke-width="28" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M16 192V132a26 26 0 0 1 52 0v60M68 132a26 26 0 0 1 52 0v60"/>
+    <path d="M164 108v54a30 30 0 0 0 60 0v-54"/>
+    <path d="M264 108l32 82 32-82"/>
+    <path d="M368 108v84"/>
+    <circle cx="454" cy="150" r="42"/>
+    <path d="M496 108v84"/>
+  </g>
+  <circle cx="368" cy="64" r="15" fill="none" stroke="#000000" stroke-width="14"/>
+</svg>

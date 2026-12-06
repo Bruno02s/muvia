@@ -1,0 +1,865 @@
+[
+  {
+    "id": "muvia-tab",
+    "type": "tab",
+    "label": "Muvia",
+    "disabled": false,
+    "info": "Recebe a posição das placas por WebSocket (/ws/bus), calcula a próxima parada pelo trajeto (geo.js) e, se houver pedido de passageiro para a parada que vem chegando, manda o comando de alerta. API do app: POST /solicitacoes e GET /solicitacoes/:id."
+  },
+  {
+    "id": "muvia-ws-listener",
+    "type": "websocket-listener",
+    "path": "/ws/bus",
+    "wholemsg": "false"
+  },
+  {
+    "id": "muvia-ws-in",
+    "type": "websocket in",
+    "z": "muvia-tab",
+    "name": "placas",
+    "server": "muvia-ws-listener",
+    "client": "",
+    "x": 110,
+    "y": 100,
+    "wires": [
+      [
+        "muvia-processa"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-processa",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "mensagem da placa",
+    "func": "let dados;\ntry {\n    dados = JSON.parse(msg.payload);\n} catch (e) {\n    node.warn('JSON inválido: ' + msg.payload);\n    return null;\n}\n\nconst id = dados.id;\nflow.set('visto:' + id, Date.now());\n\nif (dados.tipo === 'ack') {\n    // A placa confirmou o alerta: conclui os pedidos que estavam esperando por isso.\n    const conclui = dados.acao === 'buzzer' && dados.ok ? { params: [id] } : null;\n    return [{ payload: `${id}: ack de ${dados.acao}, ok=${dados.ok}` }, null, conclui];\n}\nif (dados.tipo !== 'posicao') {\n    return [{ payload: `${id}: ${dados.tipo}` }, null, null];\n}\n// Estado do GPS da placa; vai para o log só quando muda (a placa manda a cada 2 s).\n// dados.gps = { car: caracteres recebidos, nmea: frases válidas, sat: satélites, rx, baud } (ausente na simulação).\nconst semGps = dados.lat == null || dados.lon == null;\nconst g = dados.gps;\nconst nmeaAntes = flow.get('gps-nmea:' + id);\nif (g) flow.set('gps-nmea:' + id, g.nmea);\nlet situacaoGps;\nif (!semGps) {\n    situacaoGps = 'GPS com posição';\n} else if (g && (!g.nmea || g.nmea === nmeaAntes)) {\n    situacaoGps = 'sem sinal de GPS: o módulo não responde (confira o TX do módulo no GPIO 18, VCC e GND)';\n} else {\n    situacaoGps = 'sem sinal de GPS: módulo ok, procurando satélites (precisa de céu aberto)';\n}\n// A placa testa sozinha fios invertidos e outras velocidades; avisa se o que deu certo não é o padrão.\nif (g && g.nmea > 0 && g.rx !== undefined && (g.rx !== 18 || g.baud !== 9600)) {\n    situacaoGps += ` [achado com RX no GPIO ${g.rx} a ${g.baud} baud${g.rx !== 18 ? ': fios TX/RX do GPS invertidos' : ''}]`;\n}\nconst antes = flow.get('gps:' + id);\nflow.set('gps:' + id, situacaoGps);\nconst detalhe = g ? ` (caracteres ${g.car}, frases válidas ${g.nmea}, satélites ${g.sat})` : '';\nconst aviso = situacaoGps !== antes ? { payload: `${id}: ${situacaoGps}${detalhe}` } : null;\nif (semGps) {\n    return [aviso, null, null];\n}\n\n// \"id\" é o da placa. O próximo bloco descobre o ônibus e se há pedido pendente.\nreturn [aviso, { _session: msg._session, params: [id], posicao: { lat: dados.lat, lon: dados.lon } }, null];",
+    "outputs": 3,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 310,
+    "y": 100,
+    "wires": [
+      [
+        "muvia-debug"
+      ],
+      [
+        "muvia-pedidos-busca"
+      ],
+      [
+        "muvia-alerta-conclui"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-debug",
+    "type": "debug",
+    "z": "muvia-tab",
+    "name": "log",
+    "active": true,
+    "tosidebar": true,
+    "console": true,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 530,
+    "y": 80,
+    "wires": []
+  },
+  {
+    "id": "muvia-ws-out",
+    "type": "websocket out",
+    "z": "muvia-tab",
+    "name": "para a placa",
+    "server": "muvia-ws-listener",
+    "client": "",
+    "x": 1420,
+    "y": 140,
+    "wires": []
+  },
+  {
+    "id": "muvia-inject-manual",
+    "type": "inject",
+    "z": "muvia-tab",
+    "name": "alerta manual BUS-023",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": 0.1,
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 130,
+    "y": 200,
+    "wires": [
+      [
+        "muvia-manual"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-manual",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "comando manual",
+    "func": "const sessao = (flow.get('sessoes') || {})['BUS-023'];\nif (!sessao) {\n    node.warn('BUS-023 não está conectado');\n    return null;\n}\nreturn { _session: sessao, payload: JSON.stringify({ tipo: 'comando', acao: 'buzzer', ms: 3000 }) };",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 340,
+    "y": 200,
+    "wires": [
+      [
+        "muvia-ws-out"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-pg-config",
+    "type": "postgreSQLConfig",
+    "name": "base muvia",
+    "host": "db",
+    "hostFieldType": "str",
+    "port": "5432",
+    "portFieldType": "num",
+    "database": "muvia",
+    "databaseFieldType": "str",
+    "ssl": "false",
+    "sslFieldType": "bool",
+    "max": "5",
+    "maxFieldType": "num",
+    "idle": "1000",
+    "idleFieldType": "num",
+    "connectionTimeout": "5000",
+    "connectionTimeoutFieldType": "num",
+    "userFieldType": "env",
+    "userEnv": "MUVIA_DB_USUARIO",
+    "passwordFieldType": "env",
+    "passwordEnv": "MUVIA_DB_SENHA"
+  },
+  {
+    "id": "muvia-pg-inject",
+    "type": "inject",
+    "z": "muvia-tab",
+    "name": "carrega as rotas dos ônibus",
+    "props": [],
+    "repeat": "",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 2,
+    "x": 150,
+    "y": 300,
+    "wires": [
+      [
+        "muvia-pg-paradas"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-pg-paradas",
+    "type": "postgresql",
+    "z": "muvia-tab",
+    "name": "consulta as rotas",
+    "postgreSQLConfig": "muvia-pg-config",
+    "query": "SELECT o.id,\n  (SELECT json_agg(json_build_array(s.shape_pt_lat, s.shape_pt_lon) ORDER BY s.shape_pt_sequence)\n     FROM gtfs.shapes s WHERE s.shape_id = o.trajeto) AS pontos,\n  (SELECT json_agg(json_build_object('numero', p.numero, 'linha', p.linha, 'ordem', p.ordem, 'stop_id', p.stop_id,\n                                     'nome', p.parada, 'lat', p.lat, 'lon', p.lon) ORDER BY p.ordem)\n     FROM gtfs.linha_paradas p WHERE p.route_id = o.route_id AND p.trajeto = o.trajeto) AS paradas\nFROM muvia.onibus o;",
+    "split": false,
+    "rowsPerMsg": 1,
+    "outputs": 1,
+    "x": 390,
+    "y": 300,
+    "wires": [
+      [
+        "muvia-pg-formata"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-pg-formata",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "prepara as rotas",
+    "func": "const geo = global.get('geo');\nconst linhas = msg.payload.map((dados) => {\n    const id = dados.id;\n    flow.set('progresso:' + id, undefined);\n    if (!dados.pontos || !dados.paradas) {\n        flow.set('rota:' + id, undefined);\n        return `${id}: sem rota (confira muvia.onibus)`;\n    }\n    flow.set('rota:' + id, geo.prepararRota(dados.pontos, dados.paradas));\n    const p = dados.paradas[0];\n    return `${id}: rota carregada, linha ${p.numero} (${p.linha}), ${dados.paradas.length} paradas`;\n});\nmsg.payload = linhas.join('\\n');\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 600,
+    "y": 300,
+    "wires": [
+      [
+        "muvia-debug"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-post",
+    "type": "http in",
+    "z": "muvia-tab",
+    "name": "POST /solicitacoes",
+    "url": "/solicitacoes",
+    "method": "post",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 150,
+    "y": 460,
+    "wires": [
+      [
+        "muvia-api-valida"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-valida",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "valida o pedido",
+    "func": "const c = msg.payload || {};\nconst texto = (v) => typeof v === 'string' && v.length > 0 && v.length <= 64;\nif (!texto(c.id_usuario) || !texto(c.id_onibus) || !texto(c.id_parada)) {\n    msg.statusCode = 400;\n    msg.payload = { erro: 'envie JSON com id_usuario, id_onibus e id_parada (texto)' };\n    return [null, msg];\n}\nmsg.params = [c.id_usuario, c.id_onibus, c.id_parada];\nreturn [msg, null];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 380,
+    "y": 460,
+    "wires": [
+      [
+        "muvia-api-insere"
+      ],
+      [
+        "muvia-api-resposta"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-insere",
+    "type": "postgresql",
+    "z": "muvia-tab",
+    "name": "grava o pedido",
+    "postgreSQLConfig": "muvia-pg-config",
+    "query": "INSERT INTO muvia.solicitacoes (id_usuario, id_onibus, id_parada, ordem_parada, parada)\nSELECT $1, o.id, p.stop_id, p.ordem, p.parada\nFROM muvia.onibus o\nJOIN muvia.placas pl ON pl.id_onibus = o.id\nJOIN gtfs.linha_paradas p ON p.route_id = o.route_id AND p.trajeto = o.trajeto\nWHERE o.id = $2 AND p.stop_id = $3\nORDER BY p.ordem LIMIT 1\nRETURNING *;",
+    "split": false,
+    "rowsPerMsg": 1,
+    "outputs": 1,
+    "x": 580,
+    "y": 460,
+    "wires": [
+      [
+        "muvia-api-criado"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-criado",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "responde o pedido criado",
+    "func": "const s = msg.payload[0];\nif (!s) {\n    msg.statusCode = 404;\n    msg.payload = { erro: 'ônibus não cadastrado ou sem placa, ou parada fora do trajeto dele' };\n    return [msg, null];\n}\nmsg.statusCode = 201;\nmsg.payload = s;\nreturn [msg, { payload: `Pedido ${s.id} registrado: ${s.id_onibus}, parada ${s.ordem_parada}. ${s.parada}` }];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 810,
+    "y": 460,
+    "wires": [
+      [
+        "muvia-api-resposta"
+      ],
+      [
+        "muvia-debug"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-get",
+    "type": "http in",
+    "z": "muvia-tab",
+    "name": "GET /solicitacoes/:id",
+    "url": "/solicitacoes/:id",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 150,
+    "y": 540,
+    "wires": [
+      [
+        "muvia-api-valida-id"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-valida-id",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "valida o número",
+    "func": "if (!/^[0-9]{1,9}$/.test(msg.req.params.id)) {\n    msg.statusCode = 400;\n    msg.payload = { erro: 'número de pedido inválido' };\n    return [null, msg];\n}\nmsg.params = [Number(msg.req.params.id)];\nreturn [msg, null];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 380,
+    "y": 540,
+    "wires": [
+      [
+        "muvia-api-busca"
+      ],
+      [
+        "muvia-api-resposta"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-busca",
+    "type": "postgresql",
+    "z": "muvia-tab",
+    "name": "lê o pedido",
+    "postgreSQLConfig": "muvia-pg-config",
+    "query": "SELECT * FROM muvia.solicitacoes WHERE id = $1;",
+    "split": false,
+    "rowsPerMsg": 1,
+    "outputs": 1,
+    "x": 580,
+    "y": 540,
+    "wires": [
+      [
+        "muvia-api-status"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-status",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "junta a posição do ônibus",
+    "func": "const s = msg.payload[0];\nif (!s) {\n    msg.statusCode = 404;\n    msg.payload = { erro: 'pedido não encontrado' };\n    return msg;\n}\n// Só informa o ônibus se houve posição nos últimos 10 s.\nconst rota = flow.get('rota:' + s.id_onibus);\nconst estado = flow.get('estado:' + s.id_onibus);\ns.onibus = null;\nif (rota && estado && Date.now() - estado.quando <= 10000) {\n    const px = global.get('geo').proximaParada(rota, estado.m);\n    const alvo = rota.paradas.find((p) => p.ordem === s.ordem_parada);\n    if (alvo) {\n        const passou = alvo.m <= estado.m - 10;\n        s.onibus = {\n            proxima_parada: px && { ordem: px.ordem, nome: px.nome, distancia_m: Math.max(0, Math.round(px.m - estado.m)) },\n            ate_a_parada_m: passou ? null : Math.max(0, Math.round(alvo.m - estado.m)),\n            paradas_antes: passou || !px ? null : rota.paradas.filter((p) => p.m >= px.m && p.ordem < alvo.ordem).length,\n            ja_passou: passou,\n        };\n    }\n}\nmsg.payload = s;\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 810,
+    "y": 540,
+    "wires": [
+      [
+        "muvia-api-resposta"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-resposta",
+    "type": "http response",
+    "z": "muvia-tab",
+    "name": "responde",
+    "statusCode": "",
+    "headers": {},
+    "x": 1040,
+    "y": 500,
+    "wires": []
+  },
+  {
+    "id": "muvia-api-erro",
+    "type": "catch",
+    "z": "muvia-tab",
+    "name": "erro na API",
+    "scope": [
+      "muvia-api-insere",
+      "muvia-api-busca",
+      "muvia-api-paradas-busca",
+      "muvia-api-onibus-busca",
+      "muvia-api-cancela",
+      "muvia-api-linhas-busca"
+    ],
+    "uncaught": false,
+    "x": 580,
+    "y": 600,
+    "wires": [
+      [
+        "muvia-api-500"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-500",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "erro interno",
+    "func": "node.warn(msg.error && msg.error.message);\nmsg.statusCode = 500;\nmsg.payload = { erro: 'falha ao consultar a base' };\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 810,
+    "y": 600,
+    "wires": [
+      [
+        "muvia-api-resposta"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-alerta-atualiza",
+    "type": "postgresql",
+    "z": "muvia-tab",
+    "name": "pedidos do ônibus",
+    "postgreSQLConfig": "muvia-pg-config",
+    "query": "WITH alerta AS (\n  UPDATE muvia.solicitacoes SET status = 'alerta_acionado', alerta_em = now(), atualizada_em = now()\n  WHERE id_onibus = $1 AND status IN ('registrada', 'monitorando')\n    AND ordem_parada || ':' || id_parada = ANY($2::text[])\n  RETURNING id, ordem_parada, parada, 'alerta' AS evento\n), monitora AS (\n  UPDATE muvia.solicitacoes SET status = 'monitorando', atualizada_em = now()\n  WHERE id_onibus = $1 AND status = 'registrada'\n    AND NOT (ordem_parada || ':' || id_parada = ANY($2::text[]))\n  RETURNING id, ordem_parada, parada, 'monitorando' AS evento\n)\nSELECT * FROM alerta UNION ALL SELECT * FROM monitora;",
+    "split": false,
+    "rowsPerMsg": 1,
+    "outputs": 1,
+    "x": 1000,
+    "y": 140,
+    "wires": [
+      [
+        "muvia-alerta-comando"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-alerta-comando",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "manda o alerta",
+    "func": "const ALERTA_MS = 3000;\nconst alertas = msg.payload.filter((s) => s.evento === 'alerta');\nif (!alertas.length) {\n    return null;\n}\n// Um bip só, mesmo com vários pedidos para a mesma parada.\nconst comando = { _session: msg._session, payload: JSON.stringify({ tipo: 'comando', acao: 'buzzer', ms: ALERTA_MS }) };\nconst lista = alertas.map((s) => s.id).join(', ');\nconst p = alertas[0];\nreturn [comando, { payload: `${msg.params[0]}: ALERTA enviado, parada ${p.ordem_parada}. ${p.parada} (pedido ${lista})` }];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 1200,
+    "y": 140,
+    "wires": [
+      [
+        "muvia-ws-out"
+      ],
+      [
+        "muvia-debug"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-alerta-conclui",
+    "type": "postgresql",
+    "z": "muvia-tab",
+    "name": "conclui pedidos",
+    "postgreSQLConfig": "muvia-pg-config",
+    "query": "UPDATE muvia.solicitacoes SET status = 'concluida', atualizada_em = now()\nWHERE id_onibus = (SELECT id_onibus FROM muvia.placas WHERE id_placa = $1) AND status = 'alerta_acionado'\nRETURNING id, id_onibus;",
+    "split": false,
+    "rowsPerMsg": 1,
+    "outputs": 1,
+    "x": 580,
+    "y": 220,
+    "wires": [
+      [
+        "muvia-alerta-concluido"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-alerta-concluido",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "registra no log",
+    "func": "if (!msg.payload.length) {\n    return null;\n}\nmsg.payload = `${msg.payload[0].id_onibus}: pedido ${msg.payload.map((s) => s.id).join(', ')} concluído`;\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 800,
+    "y": 220,
+    "wires": [
+      [
+        "muvia-debug"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-pedidos-busca",
+    "type": "postgresql",
+    "z": "muvia-tab",
+    "name": "qual ônibus? há pedido?",
+    "postgreSQLConfig": "muvia-pg-config",
+    "query": "SELECT p.id_onibus, s.id AS pedido\nFROM muvia.placas p\nLEFT JOIN muvia.solicitacoes s ON s.id_onibus = p.id_onibus AND s.status IN ('registrada', 'monitorando')\nWHERE p.id_placa = $1;",
+    "split": false,
+    "rowsPerMsg": 1,
+    "outputs": 1,
+    "x": 560,
+    "y": 140,
+    "wires": [
+      [
+        "muvia-monitora"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-monitora",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "próxima parada",
+    "func": "// Distância (pela rua) antes da parada pedida em que o alerta sai, para o motorista e para o\n// passageiro (PERTO_M em app/src/texto.ts; mude os dois juntos).\nconst ALERTA_DISTANCIA_M = 50;\n\nconst placa = msg.params[0];\n\n// Placa sem ônibus cadastrado: avisa uma vez.\nif (!msg.payload.length) {\n    if (flow.get('sem-cadastro:' + placa)) {\n        return null;\n    }\n    flow.set('sem-cadastro:' + placa, true);\n    return [{ payload: `${placa}: placa sem ônibus. Cadastre com: scripts/placa.sh vincular ${placa} <ônibus>` }, null];\n}\nflow.set('sem-cadastro:' + placa, false);\n\nconst id = msg.payload[0].id_onibus;\n// Guarda a conexão da placa deste ônibus, para o alerta manual.\nconst sessoes = flow.get('sessoes') || {};\nsessoes[id] = msg._session;\nflow.set('sessoes', sessoes);\nconst antes = flow.get('acompanhando:' + id);\n\n// Sem pedido pendente não há o que monitorar.\nif (msg.payload[0].pedido === null) {\n    flow.set('acompanhando:' + id, false);\n    flow.set('progresso:' + id, undefined);\n    flow.set('estado:' + id, undefined);\n    return antes ? [{ payload: `${id}: sem pedido pendente, parou de monitorar` }, null] : null;\n}\nflow.set('acompanhando:' + id, true);\n\n// Próxima parada, medida pelo desenho do trajeto (geo.js).\nconst geo = global.get('geo');\nconst rota = flow.get('rota:' + id);\nlet situacao = 'rota não carregada';\nlet chegando = [];  // paradas \"ordem:stop_id\" dentro da distância de alerta\nif (rota) {\n    const pos = geo.localizar(rota, msg.posicao.lat, msg.posicao.lon, flow.get('progresso:' + id));\n    if (pos.fora) {\n        situacao = `fora do trajeto (${Math.round(pos.d)} m)`;\n        flow.set('estado:' + id, undefined);\n    } else {\n        flow.set('progresso:' + id, pos.m);\n        flow.set('estado:' + id, { quando: Date.now(), m: pos.m });\n        const px = geo.proximaParada(rota, pos.m);\n        situacao = px ? `próxima: ${px.ordem}. ${px.nome} (${Math.max(0, Math.round(px.m - pos.m))} m)` : 'fim da linha';\n        chegando = rota.paradas\n            .filter((p) => p.m - pos.m <= ALERTA_DISTANCIA_M && p.m - pos.m >= -10)\n            .map((p) => `${p.ordem}:${p.stop_id}`);\n    }\n}\nmsg.params = [id, chegando];\nreturn [{ payload: `${id} (${placa}): ${situacao}` }, msg];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 780,
+    "y": 140,
+    "wires": [
+      [
+        "muvia-debug"
+      ],
+      [
+        "muvia-alerta-atualiza"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-paradas",
+    "type": "http in",
+    "z": "muvia-tab",
+    "name": "GET /paradas",
+    "url": "/paradas",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 150,
+    "y": 660,
+    "wires": [
+      [
+        "muvia-api-paradas-valida"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-paradas-valida",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "valida a posição",
+    "func": "const q = msg.req.query;\nconst lat = Number(q.lat), lon = Number(q.lon);\nconst raio = q.raio === undefined ? 300 : Number(q.raio);\nif (!q.lat || !q.lon || !(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180) || !(raio > 0 && raio <= 2000)) {\n    msg.statusCode = 400;\n    msg.payload = { erro: 'use ?lat=&lon=&raio= (raio em metros, até 2000; padrão 300)' };\n    return [null, msg];\n}\n// com_onibus=1: só paradas por onde passa um ônibus com placa (filtra antes do limite de 20).\nmsg.params = [lat, lon, raio, q.com_onibus === '1'];\nreturn [msg, null];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 380,
+    "y": 660,
+    "wires": [
+      [
+        "muvia-api-paradas-busca"
+      ],
+      [
+        "muvia-api-resposta"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-paradas-busca",
+    "type": "postgresql",
+    "z": "muvia-tab",
+    "name": "paradas próximas",
+    "postgreSQLConfig": "muvia-pg-config",
+    "query": "SELECT pp.stop_id AS id_parada, pp.parada AS nome, round(pp.distancia_m)::int AS distancia_m, pp.lat, pp.lon,\n       array_agg(DISTINCT lp.numero ORDER BY lp.numero) AS linhas\nFROM gtfs.paradas_proximas($1, $2, $3) pp\nJOIN gtfs.linha_paradas lp ON lp.stop_id = pp.stop_id\nWHERE NOT $4::boolean OR EXISTS (\n  SELECT 1 FROM muvia.onibus o\n  JOIN muvia.placas pl ON pl.id_onibus = o.id\n  JOIN gtfs.linha_paradas m ON m.route_id = o.route_id AND m.trajeto = o.trajeto\n  WHERE m.stop_id = pp.stop_id\n)\nGROUP BY pp.stop_id, pp.parada, pp.lat, pp.lon, pp.distancia_m\nORDER BY pp.distancia_m\nLIMIT 20;",
+    "split": false,
+    "rowsPerMsg": 1,
+    "outputs": 1,
+    "x": 580,
+    "y": 660,
+    "wires": [
+      [
+        "muvia-api-resposta"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-onibus",
+    "type": "http in",
+    "z": "muvia-tab",
+    "name": "GET /onibus",
+    "url": "/onibus",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 150,
+    "y": 720,
+    "wires": [
+      [
+        "muvia-api-onibus-valida"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-onibus-valida",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "lê o filtro",
+    "func": "const parada = msg.req.query.parada;\nif (parada !== undefined && !(typeof parada === 'string' && parada.length <= 64)) {\n    msg.statusCode = 400;\n    msg.payload = { erro: 'parada inválida' };\n    return [null, msg];\n}\nmsg.params = [parada || null];\nreturn [msg, null];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 380,
+    "y": 720,
+    "wires": [
+      [
+        "muvia-api-onibus-busca"
+      ],
+      [
+        "muvia-api-resposta"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-onibus-busca",
+    "type": "postgresql",
+    "z": "muvia-tab",
+    "name": "ônibus com placa",
+    "postgreSQLConfig": "muvia-pg-config",
+    "query": "SELECT o.id AS id_onibus, p.numero, p.linha,\n       CASE WHEN $1::text IS NOT NULL THEN p.ordem END AS ordem_parada, pl.id_placa\nFROM muvia.onibus o\nJOIN muvia.placas pl ON pl.id_onibus = o.id\nJOIN LATERAL (\n  SELECT numero, linha, ordem FROM gtfs.linha_paradas\n  WHERE route_id = o.route_id AND trajeto = o.trajeto AND ($1::text IS NULL OR stop_id = $1)\n  ORDER BY ordem LIMIT 1\n) p ON true\nORDER BY o.id;",
+    "split": false,
+    "rowsPerMsg": 1,
+    "outputs": 1,
+    "x": 580,
+    "y": 720,
+    "wires": [
+      [
+        "muvia-api-onibus-monta"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-onibus-monta",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "marca quem está conectado",
+    "func": "msg.payload = msg.payload.map(({ id_placa, ...onibus }) => ({\n    ...onibus,\n    conectado: Date.now() - (flow.get('visto:' + id_placa) || 0) <= 10000,\n}));\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 810,
+    "y": 720,
+    "wires": [
+      [
+        "muvia-api-resposta"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-delete",
+    "type": "http in",
+    "z": "muvia-tab",
+    "name": "DELETE /solicitacoes/:id",
+    "url": "/solicitacoes/:id",
+    "method": "delete",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 160,
+    "y": 780,
+    "wires": [
+      [
+        "muvia-api-delete-valida"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-delete-valida",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "valida o número",
+    "func": "if (!/^[0-9]{1,9}$/.test(msg.req.params.id)) {\n    msg.statusCode = 400;\n    msg.payload = { erro: 'número de pedido inválido' };\n    return [null, msg];\n}\nmsg.params = [Number(msg.req.params.id)];\nreturn [msg, null];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 380,
+    "y": 780,
+    "wires": [
+      [
+        "muvia-api-cancela"
+      ],
+      [
+        "muvia-api-resposta"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-cancela",
+    "type": "postgresql",
+    "z": "muvia-tab",
+    "name": "cancela",
+    "postgreSQLConfig": "muvia-pg-config",
+    "query": "UPDATE muvia.solicitacoes SET status = 'cancelada', atualizada_em = now()\nWHERE id = $1 AND status IN ('registrada', 'monitorando')\nRETURNING *;",
+    "split": false,
+    "rowsPerMsg": 1,
+    "outputs": 1,
+    "x": 580,
+    "y": 780,
+    "wires": [
+      [
+        "muvia-api-cancelado"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-cancelado",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "responde o cancelamento",
+    "func": "const s = msg.payload[0];\nif (!s) {\n    msg.statusCode = 409;\n    msg.payload = { erro: 'pedido não existe ou já foi encerrado' };\n    return [msg, null];\n}\nmsg.payload = s;\nreturn [msg, { payload: `Pedido ${s.id} cancelado pelo passageiro` }];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 810,
+    "y": 780,
+    "wires": [
+      [
+        "muvia-api-resposta"
+      ],
+      [
+        "muvia-debug"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-linhas",
+    "type": "http in",
+    "z": "muvia-tab",
+    "name": "GET /linhas",
+    "url": "/linhas",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 150,
+    "y": 840,
+    "wires": [
+      [
+        "muvia-api-linhas-valida"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-linhas-valida",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "lê a parada",
+    "func": "const parada = msg.req.query.parada;\nif (!(typeof parada === 'string' && parada.length > 0 && parada.length <= 64)) {\n    msg.statusCode = 400;\n    msg.payload = { erro: 'use ?parada=<id_parada>' };\n    return [null, msg];\n}\nmsg.params = [parada];\nreturn [msg, null];",
+    "outputs": 2,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 380,
+    "y": 840,
+    "wires": [
+      [
+        "muvia-api-linhas-busca"
+      ],
+      [
+        "muvia-api-resposta"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-api-linhas-busca",
+    "type": "postgresql",
+    "z": "muvia-tab",
+    "name": "linhas da parada",
+    "postgreSQLConfig": "muvia-pg-config",
+    "query": "SELECT DISTINCT numero, btrim(linha) AS nome FROM gtfs.linha_paradas WHERE stop_id = $1 ORDER BY numero;",
+    "split": false,
+    "rowsPerMsg": 1,
+    "outputs": 1,
+    "x": 580,
+    "y": 840,
+    "wires": [
+      [
+        "muvia-api-resposta"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-expira-relogio",
+    "type": "inject",
+    "z": "muvia-tab",
+    "name": "a cada minuto",
+    "props": [],
+    "repeat": "60",
+    "crontab": "",
+    "once": true,
+    "onceDelay": "5",
+    "topic": "",
+    "x": 150,
+    "y": 920,
+    "wires": [
+      [
+        "muvia-expira"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-expira",
+    "type": "postgresql",
+    "z": "muvia-tab",
+    "name": "expira pedidos",
+    "query": "-- Pedido sem alerta depois de 60 minutos: o ônibus não veio ou o passageiro desistiu sem\n-- cancelar. Encerra para não alertar um motorista à toa.\nUPDATE muvia.solicitacoes SET status = 'expirada', atualizada_em = now()\nWHERE status IN ('registrada', 'monitorando') AND criada_em < now() - interval '60 minutes'\nRETURNING id, id_onibus, parada;",
+    "postgreSQLConfig": "muvia-pg-config",
+    "split": false,
+    "rowsPerMsg": 1,
+    "outputs": 1,
+    "x": 360,
+    "y": 920,
+    "wires": [
+      [
+        "muvia-expira-log"
+      ]
+    ]
+  },
+  {
+    "id": "muvia-expira-log",
+    "type": "function",
+    "z": "muvia-tab",
+    "name": "avisa no log",
+    "func": "if (!msg.payload.length) return null;\nmsg.payload = msg.payload.map((s) => `Pedido ${s.id} (${s.id_onibus}, ${s.parada}) expirou sem alerta`).join('\\n');\nreturn msg;",
+    "outputs": 1,
+    "x": 560,
+    "y": 920,
+    "wires": [
+      [
+        "muvia-debug"
+      ]
+    ]
+  }
+]

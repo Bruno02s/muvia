@@ -1,0 +1,80 @@
+x-arduino: &arduino
+  build: .
+  image: muvia-arduino-cli
+  user: "${UID:-1000}:${GID:-1000}"
+  working_dir: /app
+  environment:
+    ARDUINO_CONFIG_FILE: /app/arduino-cli.yaml
+  volumes:
+    - .:/app
+    - ./.arduino/data:/data   # bind no host: o clangd lê os headers do core
+
+services:
+  # Compilar, instalar cores/libs, etc.:
+  #   docker compose run --rm arduino core update-index
+  #   docker compose run --rm arduino core install esp32:esp32
+  #   docker compose run --rm arduino compile --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc --build-path /app/.arduino/out muvia
+  arduino:
+    <<: *arduino
+
+  # Upload / monitor serial (precisa da placa plugada em /dev/ttyACM0):
+  #   docker compose run --rm flash upload -p /dev/ttyACM0 --fqbn esp32:esp32:esp32s3:CDCOnBoot=cdc --input-dir /app/.arduino/out muvia
+  #   docker compose run --rm flash monitor -p /dev/ttyACM0 -c baudrate=115200
+  flash:
+    <<: *arduino
+    profiles: [flash]
+    devices:
+      - /dev/ttyACM0:/dev/ttyACM0
+    group_add:
+      - "${UUCP_GID:-984}"   # grupo uucp (dono do /dev/ttyACM*)
+
+  # Núcleo do Muvia (editor em https://localhost:1880; a placa conecta em wss://<ip-do-pc>:1880/ws/bus):
+  #   scripts/certs.sh      # antes da primeira vez e quando o IP do PC mudar
+  #   docker compose run --rm --no-deps -w /data --entrypoint npm nodered ci   # 1ª vez: nós extras
+  #   docker compose up -d nodered
+  #   docker compose logs -f nodered
+  # Os fluxos ficam em ./nodered/flows.json (versionados).
+  nodered:
+    image: nodered/node-red:4.1.17-22
+    restart: unless-stopped
+    user: "${UID:-1000}:${GID:-1000}"
+    environment:
+      TZ: America/Fortaleza
+      MUVIA_WS_TOKEN: ${MUVIA_WS_TOKEN:-}       # .env, criado por scripts/certs.sh
+      MUVIA_ADMIN_SENHA: ${MUVIA_ADMIN_SENHA:-}
+      MUVIA_API_TOKEN: ${MUVIA_API_TOKEN:-}     # .env, criado por scripts/dados.sh
+      MUVIA_DB_USUARIO: muvia
+      MUVIA_DB_SENHA: ${MUVIA_DB_SENHA:-}       # .env, criado por scripts/dados.sh
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "1880:1880"
+    volumes:
+      - ./nodered:/data
+
+  # Base de linhas e paradas de Fortaleza (GTFS da ETUFOR) e, depois, as solicitações.
+  #   scripts/dados.sh                      # baixa o feed e (re)importa
+  #   docker compose exec db psql -U muvia  # consultar
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: muvia
+      POSTGRES_DB: muvia
+      POSTGRES_PASSWORD: ${MUVIA_DB_SENHA:-}     # .env, criado por scripts/dados.sh
+      TZ: America/Fortaleza
+    ports:
+      - "127.0.0.1:5432:5432"                    # só este PC; o Node-RED usa a rede do compose
+    volumes:
+      - db_dados:/var/lib/postgresql/data
+      - ./dados/gtfs:/gtfs:ro
+      - ./db/init:/sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U muvia -d muvia"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  db_dados:

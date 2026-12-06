@@ -1,0 +1,33 @@
+.arduino/
+build/
+compile_commands.json
+
+muvia/segredos.h
+nodered/node_modules/
+nodered/.config*
+nodered/.npm/
+nodered/.cache/
+nodered/flows_cred.json
+nodered/*.backup
+nodered/lib/
+.env
+certs/
+nodered/certs/
+muvia/certificado_ca.h
+dados/
+
+# Ferramentas locais
+.claude/
+.cache/
+.clangd
+
+# Vídeo: só o código, o roteiro e o share.mp4 (o resto é gerado)
+video/pieces/teste/
+video/pieces/*/frames/
+video/pieces/*/review/
+video/pieces/*/*.png
+video/pieces/*/voice/*.wav
+video/pieces/*/renders/*
+!video/pieces/*/renders/share.mp4
+video/vozes/
+video/app-web/
