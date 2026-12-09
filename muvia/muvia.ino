@@ -50,7 +50,6 @@ const uint8_t GPS_RX = 18;
 const uint8_t GPS_TX = 17;
 const uint32_t GPS_BAUD = 9600;                     // padrão de fábrica do NEO-6M
 const unsigned long GPS_VELHO_MS = 3000;            // posição mais velha que isso não vale
-const unsigned long GPS_LOG_MS = 10000;             // resumo do GPS no log serial
 
 const unsigned long TIMEOUT_CONEXAO_MS = 15000;  // desiste da tentativa depois disso
 const unsigned long ESPERA_RETRY_MS = 5000;      // tempo no vermelho antes de tentar de novo
@@ -91,7 +90,6 @@ uint8_t corR = 0, corG = 0, corB = 0;
 WebSocketsClient ws;
 TinyGPSPlus gps;
 HardwareSerial serialGps(1);
-unsigned long ultimoLogGps = 0;
 
 // Há posição boa do GPS agora? (fix válido e recente)
 bool gpsComFix() {
@@ -116,21 +114,10 @@ void procurarGps(unsigned long agora) {
   serialGps.begin(gpsBaud(), SERIAL_8N1, gpsRx(), gpsTx());
 }
 
-// Lê o que chegou do módulo; a cada GPS_LOG_MS mostra um resumo. "caracteres: 0" quer dizer
-// que nada chega do módulo: confira o fio do TX dele no GPIO 18 e a alimentação.
+// Lê o que chegou do módulo.
 void lerGps(unsigned long agora) {
   while (serialGps.available()) gps.encode(serialGps.read());
   procurarGps(agora);
-  if (agora - ultimoLogGps < GPS_LOG_MS) return;
-  ultimoLogGps = agora;
-  if (gpsComFix()) {
-    Serial.printf("[gps] %.6f, %.6f, %u satélites, precisão (HDOP) %.1f\n", gps.location.lat(),
-                  gps.location.lng(), gps.satellites.value(), gps.hdop.hdop());
-  } else {
-    Serial.printf("[gps] sem posição ainda; caracteres: %lu, satélites: %u, frases com erro: %lu\n",
-                  gps.charsProcessed(), gps.satellites.isValid() ? gps.satellites.value() : 0,
-                  gps.failedChecksum());
-  }
 }
 
 // ---- Modo de demonstração: o ESP32 "recebe" do GPS frases NMEA geradas a partir do trajeto.
@@ -172,15 +159,6 @@ void corConectado() {
     corEstado(0, BRILHO, 0);
   } else {
     corEstado(0, BRILHO, BRILHO);
-  }
-}
-
-// Loga o motivo de cada desconexão (códigos 2/15/200+ = auth/AP, 8 = AP derrubou, 201 = rede sumiu)
-void aoEventoWifi(arduino_event_id_t evento, arduino_event_info_t info) {
-  if (evento == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
-    uint8_t motivo = info.wifi_sta_disconnected.reason;
-    Serial.printf("[wifi] desconectou, motivo %d (%s), RSSI antes: %d\n", motivo,
-                  WiFi.disconnectReasonName((wifi_err_reason_t)motivo), WiFi.RSSI());
   }
 }
 
@@ -230,7 +208,6 @@ void iniciarAlerta(unsigned long ms) {
   alertaLigado = false;
   ultimoPiscaAlerta = alertaInicio - ALERTA_PISCA_MS;  // já alterna na primeira passada
   buzzer(true);  // um bip contínuo até o fim do alerta
-  Serial.printf("[alerta] bip contínuo e LED piscando por %lu ms\n", ms);
   enviar("ack", ",\"acao\":\"buzzer\",\"ok\":true");
 }
 
@@ -240,7 +217,6 @@ void atualizarAlerta(unsigned long agora) {
     alertaAtivo = false;
     buzzer(false);
     neopixelWrite(RGB_BUILTIN, corR, corG, corB);
-    Serial.println("[alerta] fim, LED volta ao estado da conexão");
   } else if (agora - ultimoPiscaAlerta >= ALERTA_PISCA_MS) {
     ultimoPiscaAlerta = agora;
     alertaLigado = !alertaLigado;
@@ -261,14 +237,11 @@ void aoEventoWs(WStype_t tipo, uint8_t *dados, size_t tamanho) {
   switch (tipo) {
     case WStype_CONNECTED:
       wsConectado = true;
-      Serial.printf("[ws] conectado em %s:%u%s\n", SERVIDOR_IP, SERVIDOR_PORTA, SERVIDOR_CAMINHO);
       corConectado();
-      Serial.printf("[placa] %s\n", PLACA_ID);
       enviar("hello");
       ultimaPosicao = millis();
       break;
     case WStype_DISCONNECTED:
-      if (wsConectado) Serial.println("[ws] desconectado, tentando de novo...");
       wsConectado = false;
       break;
     case WStype_TEXT: {
@@ -276,7 +249,6 @@ void aoEventoWs(WStype_t tipo, uint8_t *dados, size_t tamanho) {
       size_t n = tamanho < sizeof(texto) - 1 ? tamanho : sizeof(texto) - 1;
       memcpy(texto, dados, n);
       texto[n] = '\0';
-      Serial.printf("[ws] recebido: %s\n", texto);
       tratarComando(texto);
       break;
     }
@@ -294,7 +266,6 @@ void iniciarWs() {
 }
 
 void iniciarConexao() {
-  Serial.printf("conectando em \"%s\"...\n", WIFI_SSID);
   WiFi.disconnect();
   if (strlen(WIFI_SENHA) == 0) {
     WiFi.begin(WIFI_SSID);  // rede aberta
@@ -309,16 +280,12 @@ void iniciarConexao() {
 }
 
 void setup() {
-  Serial.begin(115200);
   uint8_t mac[6];
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
   snprintf(PLACA_ID, sizeof(PLACA_ID), "ESP-%02X%02X%02X", mac[3], mac[4], mac[5]);
   buzzer(false);
   serialGps.begin(GPS_BAUD, SERIAL_8N1, GPS_RX, GPS_TX);
-  Serial.printf("[gps] %s\n", MODO_DEMO ? "modo de demonstração: frases NMEA geradas do trajeto (trajeto.h)"
-                                         : "lendo o NEO-6M no GPIO 18 (RX) / 17 (TX)");
   if (MODO_DEMO) injetarPontoDemo();  // o "hello" já sai com posição
-  WiFi.onEvent(aoEventoWifi);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.setSleep(false);  // economia de energia do rádio é causa comum de quedas
@@ -339,13 +306,10 @@ void loop() {
         ultimoPisca = agora;
         piscaLigado = true;
         corEstado(BRILHO, 0, BRILHO);  // fica verde quando o Node-RED responder
-        Serial.print("conectado, IP: ");
-        Serial.println(WiFi.localIP());
       } else if (agora - inicioEstado >= TIMEOUT_CONEXAO_MS) {
         estado = FALHOU;
         inicioEstado = agora;
         corEstado(BRILHO, 0, 0);
-        Serial.println("falha ao conectar");
       } else if (agora - ultimoPisca >= PISCA_MS) {
         ultimoPisca = agora;
         piscaLigado = !piscaLigado;
@@ -378,13 +342,7 @@ void loop() {
           enviar("posicao", diag);
         }
         corConectado();  // verde ou ciano, conforme o GPS
-        if (MODO_DEMO) {
-          if (pontoSim % 5 == 0) {
-            Serial.printf("[demo] ponto %d/%d: %.6f, %.6f (lido de volta do TinyGPSPlus)\n", pontoSim,
-                          TOTAL_PONTOS, gps.location.lat(), gps.location.lng());
-          }
-          if (pontoSim < TOTAL_PONTOS - 1) pontoSim++;
-        }
+        if (MODO_DEMO && pontoSim < TOTAL_PONTOS - 1) pontoSim++;
       }
 
       if (WiFi.status() == WL_CONNECTED) {
@@ -392,7 +350,6 @@ void loop() {
       } else if (quedaDesde == 0) {
         quedaDesde = agora;
       } else if (agora - quedaDesde >= TOLERANCIA_QUEDA_MS) {
-        Serial.println("conexao perdida");
         quedaDesde = 0;
         wsConectado = false;
         iniciarConexao();
